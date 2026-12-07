@@ -2,8 +2,6 @@
 
 ## 演習
 
-<!-- アカウント ID・メールアドレス・トークン・パスワード・画面の URL は書かないでください。`aws sts get-caller-identity` の `Arn` にはメールアドレスが含まれるので貼りません。plan は、problem.md の STEP 3 の手順 5 のコマンド（`terraform show -no-color day7.tfplan | sed ...`）の結果から貼ります。終わらなかった STEP は、空欄のままでかまいません。 -->
-
 - STEP 3 の plan の最後の行：Plan: 36 to add, 0 to change, 0 to destroy.
 - STEP 3 の plan のうち、`aws_lambda_function.chat` のブロック（`# aws_lambda_function.chat will be created` の行から、対応する `}` まで）：
 
@@ -75,44 +73,55 @@
 
 - どこまで進んだか: 発展1
 - やったこと：
-  - AWS Secret manager で GEMINI_API_KEY を管理
-  - Gemini API にリクエストを送信するように変更
+  - 基礎
+    - Terraform で AWS にデプロイし、構成を把握した
+    - いくつか質問して応答を得た
+  - 実装
+    - モデルを変更し応答を得た
+  - 発展1
+    - AWS Secrets Manager で `GEMINI_API_KEY` を管理
+    - Gemini API にリクエストを送信するように変更
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
   - 動作
     - 2026/12/07 10:50 に実行した
     - 使ったモデルは `us.amazon.nova-lite-v1:0`
-    - トークン数は入力 7、出力 430
-    - Lambda の実行時間は 4845.86 ms。このほかに、起動の時間 (`Init Duration`) が 383.60 ms かかった
-    - `stopReason` は `end_turn` で、回答は途中で切れていない
+    - 「What is Amazon Bedrock?」と質問したところ、入力トークン数は 7、出力トークン数は 430 であった
+    - Lambda の実行時間は約 4846 ms であった
   - 公開範囲:
-    - 画面の URL: URL を知っていれば誰でも開ける。画面のファイルを置いた S3 バケットは直接公開されず、CloudFront からだけ読める
-    - API: Cognito にログインした利用者だけが使える。ログインせずに `POST /chat` を呼ぶと 401 が返り、Lambda は実行されない
-    - サインアップ: 利用者自身ではできない。ユーザーは `allowed_emails` に書いたアドレスの分だけ Terraform が作る
-    - ログインしない場合は、ログイン画面を開くことはできるが、質問の送信はできない
+    - 画面: URL を知っていれば誰でも閲覧できる
+    - API: Cognito にログインした利用者に公開
+      - curl を使うなどログインせずに `POST /chat` を呼ぶと 401 が返ってきた
+    - サインアップ: 利用者自身ではできず、`allowed_emails` に書いたアドレスのユーザーだけが作られる
   - 構成:
-    - 画面の配信: `aws_cloudfront_distribution.website`
-    - 画面ファイルの保存: `aws_s3_bucket.website` と、その中の `aws_s3_object.*`
-    - 利用者の認証: `aws_cognito_user_pool.chatbot`、`aws_cognito_user_pool_client.chatbot`、`aws_cognito_user.allowed[0]`。API 側では `aws_api_gateway_authorizer.cognito` がトークンを確かめる
-    - API の入口: `aws_api_gateway_rest_api.chatbot`、`aws_api_gateway_stage.prod`
-    - アプリの処理: `aws_lambda_function.chat`
-    - 回答の生成: Bedrock のモデルは AWS が提供するため、リソースとしては作られない。Lambda から呼び出す権限が `aws_iam_role_policy.chat_lambda_bedrock` にあたる
-    - ログ: `aws_cloudwatch_log_group.chat_lambda`
-  - 月額試算: 推論だけで約 2.07 ドル
-    - 質問数の仮定: 利用者 100 人 × 1 日 10 回 × 20 日 = 20,000 回
+    - 画面の配信: CloudFront
+    - 画面ファイルの保存: Amazon S3
+    - 利用者の認証: Amazon Cognito でメールアドレス認証
+    - API の入口: Amazon API Gateway
+    - アプリの処理: AWS Lambda
+    - 回答の生成: Amazon Bedrock
+    - ログ: Amazon CloudWatch Logs
+  - 月額の試算
+    - 質問数を 100 人 × 1 日 10 回 × 20 日 = 20,000 回とし、トークン数は毎回同じと仮定する
     - 1 回あたりのトークン数: 入力 7、出力 430 (STEP 5 のログの値)
-    - 単価 (Nova Lite、us-east-1): 100 万トークンあたり入力 0.06 ドル、出力 0.24 ドル
-    - 20,000 × (7 × 0.06 + 430 × 0.24) ÷ 1,000,000 ≒ 2.07 ドル
-    - 会話を続けると、それまでの会話も入力に含まれる。10 回の質問を 1 つの会話で続けると、入力は平均で約 1,974 トークンになり、月額は約 4.43 ドルになる
-    - Lambda や API Gateway などの料金は含まない
+    - 単価 (モデル: Nova Lite、リージョン: us-east-1) 100 万トークンあたり入力 0.06 USD、出力 0.24 USD
+    - 20,000 × (7 × 0.06 + 430 × 0.24) ÷ 1,000,000 ≒ 2.07 USD
+    - 会話をリセットしないで 10 回の質問を 1 つの会話で続けると context が増大するので、入力は平均で約 1,974 トークンになり、月額は約 4.43 USD になる
+      - context cache を使うように変更した場合、もう少し安くなりうる
+    - Lambda や API Gateway などの料金は別途かかるが、無料利用枠の範囲内であれば発生しない
 - AI ツールを使った箇所と、自分で確かめた範囲：
+  - コーディングは Claude Code を利用した
+  - GitHub Codespaces の利用枠の関係上 devcontainer を利用したが、このとき `.sh` ファイルの改行コードを LF に変換する必要があった
+  - リソースが作成され動作することを確認した
 - 気づき・疑問：
+  - Nova Lite の回答は画面に表示されたが、画面が Markdown に対応していないため、書式は反映されなかった
 
 ### 実装 の記録
 
 - 変更したところと理由：
-  - model名を変更
+  - モデルを `us.amazon.nova-micro-v1:0` に変更
     - 軽量モデルでの費用の変化を観察したい
 - plan の差分（最後の行と、変わるリソース）：
+
 ```
 $ terraform plan -out=day7.tfplan
 
@@ -146,18 +155,17 @@ Changes to Outputs:
 ```
 
 - 変更の前後の結果（同じ質問での違い）：
-  - 「What is Amazon Bedrock?」を新しい会話で 1 回ずつ質問した。どちらもコールドスタートでの結果
+  - 「What is Amazon Bedrock?」の質問を行った
 
     | 項目 | Nova Lite | Nova Micro |
     |---|---|---|
     | 入力トークン数 | 6 | 6 |
     | 出力トークン数 | 334 | 249 |
     | 実行時間 (ms) | 4332.27 | 3270.01 |
-    | 2 万回あたりの推論費 (ドル) | 1.61 | 0.70 |
+    | 2 万回あたりの推論コスト (USD) | 1.61 | 0.70 |
 
-  - 推論費は約 56% 減った。トークンの単価が約 42% 安いことに加えて、出力が短くなったため
-  - 回答はどちらも途中で切れなかった (`stopReason` は `end_turn`)。特徴として挙げた項目は、Nova Lite が 7 個、Nova Micro が 5 個だった
-  - 1 回ずつの結果なので、出力の長さと実行時間の差がモデルの違いによるものかは判断できない
+  - 上記試算と同様の計算を行ったところ推論コストは約 56% 小さくなる結果となった
+  - トークンの単価が約 42% 安いことに加えて、出力が短くなったことが要因である可能性がある
 
 ```
 Using model: us.amazon.nova-micro-v1:0
@@ -198,29 +206,71 @@ Changes to Outputs:
   ~ model_id                   = "us.amazon.nova-micro-v1:0" -> "us.amazon.nova-lite-v1:0"
 ```
 
+```plaintext
+$ terraform apply day7.tfplan
+aws_lambda_function.chat: Modifying... [id=simplechat-chat]
+aws_lambda_function.chat: Modifications complete after 7s [id=simplechat-chat]
+Releasing state lock. This may take a few moments...
+
+Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
+
+... 後略 ...
+```
+
 ### 発展1 の記録
 
 - 接続先と、使ったモデル：
-  - Gemini API の model `gemini-3.5-flash-lite` を利用した
+  - Gemini API のモデル `gemini-3.5-flash-lite` を利用した
 - API の仕様（認証・リクエストとレスポンスの形）：
-  - 呼び出し: `POST https://generativelanguage.googleapis.com/v1beta/models/<モデル>:generateContent`
-  - 認証: API キーを `x-goog-api-key` ヘッダーで渡す。Bedrock では Lambda の実行ロールで認証するので、キーは必要なかった
-  - リクエスト: 会話を `contents`、生成の設定を `generationConfig` に入れる。モデルの発言の役割は `model` なので、画面から届く `assistant` を、送るときだけ `model` に変えた
-  - レスポンス: 回答は `candidates[0].content.parts[].text`、トークン数は `usageMetadata`、終わった理由は `candidates[0].finishReason` に入る
+  - `POST https://generativelanguage.googleapis.com/v1beta/models/<モデル>:generateContent`
+  - Gemini API の認証には、API キーを `x-goog-api-key` ヘッダーに入れて渡した
+    - Bedrock では Lambda の実行ロールで認証されるため、API キーを渡す必要はない
+  - リクエスト
+    ```
+    {
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": ""
+            }
+          ]
+        }
+      ]
+    }
+    ```
+  - レスポンス
+    ```
+    {
+      "candidates": [
+        {
+          "content": {
+            "parts": [
+              {
+                "text": ""
+              }
+            ]
+          }
+        }
+      ]
+    }
+    ```
+    - 回答は `candidates[0].content.parts[].text`、トークン数は `usageMetadata`、終わった理由は `candidates[0].finishReason` に入る
 - API キーの渡し方：
-  - AWS CLI で Secrets Manager に `simplechat/gemini-api-key` として保存した。Terraform を通すと、キーが state に平文で残るため
-  - Terraform はシークレットの ARN だけを読み、Lambda の環境変数 `GEMINI_SECRET_ARN` に渡す。実行ロールには、このシークレットだけを読む `secretsmanager:GetSecretValue` の権限を付けた
-  - Lambda は最初の呼び出しでキーを読み出し、グローバル変数に入れて使い回す
+  - AWS Secrets Manager に `simplechat/gemini-api-key` として保存
+  - Terraform でシークレットの ARN を名前から取得し、Lambda の環境変数 `GEMINI_SECRET_ARN` に渡すようにした
+  - 実行ロールには `secretsmanager:GetSecretValue` の権限を付与してシークレットを読み取れるようにした
 - 観測した失敗と、その原因・修正の根拠：
-  - 回答が途中で切れた
-    - 観測: HTTP の応答は成功したが、ログの `finishReason` が `MAX_TOKENS` だった。出力は 508 トークンだった
-    - 原因: `maxOutputTokens` を、Bedrock のときの `maxTokens` と同じ 512 にしていた。Nova Lite に戻したあとも、同じ質問で出力が 512 トークンに達し、`stopReason` が `max_tokens` になることがあった。Gemini だけの問題ではなく、上限の値が原因と考えられる
-    - 修正案 (未実施): `maxOutputTokens` を増やす。今のコードは本文があれば成功として扱うので、`finishReason` が `STOP` 以外のときは、途中で切れたことを画面に伝える
-  - 無効な API キーで 400 が返った (AI ツールが `index.py` を手元で実行し、わざと起こした)
-    - 観測: 401 や 403 ではなく、400 `INVALID_ARGUMENT` が返った。画面には 500 として返る
-    - 原因: 応答の本文にある `reason` が `API_KEY_INVALID` だった。ステータスコードだけでは入力の誤りと区別できないので、エラーの本文もログに書くようにした
+  - 回答が途中で終了した
+    - Gemini API に 512 tokens を上限としてリクエストを行ったところ、ログに `finishReason: "MAX_TOKENS"` が出力された
+    - `maxOutputTokens` が小さいことが原因なので、大きくすれば回答が最後まで出力される可能性がある
+  - 無効な API キーを与えた場合は 400 が返ってきた
+    - これは　Claude Code に検証させたところ、Gemini API からは 400 `INVALID_ARGUMENT` が返ってきたものの、`index.py` は 500 を返した
+    - Gemini API のレスポンスでは `reason` が `API_KEY_INVALID` だった
+    - ステータスコードだけでは入力の誤りと区別できないので、エラーの本文もログに出力するようにした
 - 動作の結果（Lambda のログなど）：
-  - 2026/12/07 10:58 に「What is Amazon Bedrock?」と質問し、回答が返った。入力は 7 トークン、Lambda の実行時間は 4516.20 ms
+  - 2026/12/07 10:58 に「What is Amazon Bedrock?」と質問し、回答が返った。入力トークン数は 7、出力トークン数は 508、Lambda の実行時間は約 4516 ms
 
   ```plaintext
   $ aws logs tail "/aws/lambda/$(terraform output -raw chat_lambda_function_name)" --since 10m \
@@ -231,7 +281,7 @@ Changes to Outputs:
   ```
 
 - 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
-  - 発展1 に先に取り組んだため Gemini のリソースの更新と `lambda/index.py` の revert を行った
+  - 実装より先に発展1 に取り組んだため、Gemini 用の IAM ポリシーを削除し、`lambda/index.py` を元に戻した
   - plan の最後の行: `Plan: 0 to add, 1 to change, 1 to destroy.`
   - ログ: `2026-12-07T02:11:25 Using model: us.amazon.nova-lite-v1:0`
 
@@ -276,16 +326,6 @@ Changes to Outputs:
           # (3 unchanged blocks hidden)
       }
   ```
-```plaintext
-$ terraform apply day7.tfplan
-aws_lambda_function.chat: Modifying... [id=simplechat-chat]
-aws_lambda_function.chat: Modifications complete after 7s [id=simplechat-chat]
-Releasing state lock. This may take a few moments...
-
-Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
-
-... 後略 ...
-```
 
   - 発展2は後日行う
 
