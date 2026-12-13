@@ -1,0 +1,33 @@
+name: 品質ゲート
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      PYDANTIC_AI_NO_BANNER: "1"
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install dependencies
+        run: |
+          pipx install uv
+          uv sync --frozen
+
+      - name: stage 0
+        run: uv run python -m app.gate --stage 0 --no-record
+
+      - name: stage 1
+        if: env.GEMINI_API_KEY != ''
+        run: uv run python -m app.gate --no-record
+
+      - name: Check API key
+        if: env.GEMINI_API_KEY == ''
+        run: echo "GEMINI_API_KEY が Actions の secret に登録されていません"
