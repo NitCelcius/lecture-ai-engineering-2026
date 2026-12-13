@@ -32,7 +32,19 @@ def test_citation_rule():
     assert gate.check_answer("第2回 PDF p.51, p.52 を参照", searched, [], 2, pages)["expected_lecture"]
     checks = gate.check_answer("元の重みは固定します。", searched, [], 2, pages)
     assert not checks["citation"] and not checks["expected_lecture"]
+    assert not checks["cited_pages_retrieved"]
     assert not gate.check_answer("（第3回・PDF p.12）", searched, [], 2, pages)["expected_lecture"]
+
+
+def test_all_cited_pages_must_be_retrieved():
+    searched = ["search_materials"]
+    answer = "（第2回・PDF p.51, p.52）（第3回・PDF p.11, 12）"
+    pages = {(2, 51), (2, 52), (3, 11), (3, 12)}
+    assert gate.check_answer(answer, searched, [], 2, pages)["cited_pages_retrieved"]
+    for retrieved in (pages - {(2, 52)}, (pages - {(3, 12)}) | {(2, 12)}):
+        checks = gate.check_answer(answer, searched, [], 2, retrieved)
+        assert not checks.pop("cited_pages_retrieved")
+        assert all(checks.values())
 
 
 def test_case_passes_with_citation(monkeypatch):
